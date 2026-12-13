@@ -86,21 +86,34 @@ impl OutputSurface {
     }
 }
 
-/// Calls `f` with each output's animation and the effects the other outputs are showing.
+/// The outputs other than the one being visited.
+#[derive(Clone, Copy)]
+struct Others<'a> {
+    before: &'a [OutputSurface],
+    after: &'a [OutputSurface],
+}
+
+impl<'a> Others<'a> {
+    /// The effects these outputs are showing. Gathered only when an effect is picked.
+    fn effects(self) -> Vec<&'a str> {
+        self.before
+            .iter()
+            .chain(self.after)
+            .filter_map(|surface| surface.animation.as_ref())
+            .map(Animation::effect_name)
+            .collect()
+    }
+}
+
+/// Calls `f` with each output and the other outputs.
 fn for_each_output(
     surfaces: &mut [OutputSurface],
-    mut f: impl FnMut(&mut OutputSurface, &[&str]) -> Result<()>,
+    mut f: impl FnMut(&mut OutputSurface, Others<'_>) -> Result<()>,
 ) -> Result<()> {
     for index in 0..surfaces.len() {
         let (before, rest) = surfaces.split_at_mut(index);
         let (current, after) = rest.split_first_mut().expect("index is in bounds");
-        let others: Vec<&str> = before
-            .iter()
-            .chain(after.iter())
-            .filter_map(|surface| surface.animation.as_ref())
-            .map(Animation::effect_name)
-            .collect();
-        f(current, &others)?;
+        f(current, Others { before, after })?;
     }
     Ok(())
 }
@@ -252,7 +265,7 @@ impl App {
         while now >= self.next_engine_tick && catchup < 8 {
             if let Err(error) = for_each_output(&mut self.surfaces, |surface, others| {
                 match &mut surface.animation {
-                    Some(animation) => animation.advance_deferred(others),
+                    Some(animation) => animation.advance_deferred(|| others.effects()),
                     None => Ok(()),
                 }
             }) {
@@ -273,6 +286,10 @@ impl App {
                 .any(|surface| surface.configured && surface.frame_ready);
         if presentation_ready {
             for surface in &mut self.surfaces {
+                // A surface still waiting on its frame callback keeps only its newest unparsed frame.
+                if !surface.configured || !surface.frame_ready {
+                    continue;
+                }
                 let Some(animation) = &mut surface.animation else {
                     continue;
                 };
@@ -313,12 +330,17 @@ impl App {
                 grid_rows
             };
             match &mut surface.animation {
-                Some(animation) => animation.resize(cols, rows, others)?,
+                Some(animation) => animation.resize(cols, rows, || others.effects())?,
                 None => {
-                    let mut animation =
-                        Animation::new(input.clone(), options.clone(), cols, rows, others)?;
+                    let mut animation = Animation::new(
+                        input.clone(),
+                        options.clone(),
+                        cols,
+                        rows,
+                        &others.effects(),
+                    )?;
                     // The overlay is opaque from its first commit, so that commit needs the first frame on it.
-                    animation.advance(others)?;
+                    animation.advance(|| others.effects())?;
                     surface.animation = Some(animation);
                 }
             }

@@ -55,7 +55,13 @@ impl Animation {
         })
     }
 
-    pub fn resize(&mut self, cols: i32, rows: i32, avoid: &[&str]) -> Result<()> {
+    /// `avoid` is called only when an effect is picked, so callers can gather the names lazily.
+    pub fn resize<'a>(
+        &mut self,
+        cols: i32,
+        rows: i32,
+        avoid: impl FnOnce() -> Vec<&'a str>,
+    ) -> Result<()> {
         let (cols, rows) = (cols.max(1), rows.max(1));
         if (cols, rows) == (self.cols, self.rows) {
             return Ok(());
@@ -65,20 +71,20 @@ impl Animation {
         self.cells
             .resize(cols as usize * rows as usize, Cell::default());
         self.pending_frame = None;
-        self.running = build_effect(&self.input, &self.options, cols, rows, avoid)?;
+        self.running = build_effect(&self.input, &self.options, cols, rows, &avoid())?;
         Ok(())
     }
 
     /// Advances and rasterizes exactly one ttfx simulation frame.
     /// Returns whether the resulting cell grid changed.
-    pub fn advance(&mut self, avoid: &[&str]) -> Result<bool> {
+    pub fn advance<'a>(&mut self, avoid: impl FnOnce() -> Vec<&'a str>) -> Result<bool> {
         self.advance_deferred(avoid)?;
         self.rasterize_pending()
     }
 
     /// Advances the simulation while deferring VT parsing until presentation.
-    /// An effect that ends is followed by a new pick, which skips the effects in `avoid`.
-    pub fn advance_deferred(&mut self, avoid: &[&str]) -> Result<()> {
+    /// An effect that ends is followed by a new pick, which skips the effects `avoid` returns.
+    pub fn advance_deferred<'a>(&mut self, avoid: impl FnOnce() -> Vec<&'a str>) -> Result<()> {
         self.pending_frame = Some(self.next_frame(avoid)?);
         Ok(())
     }
@@ -92,12 +98,12 @@ impl Animation {
             .map_err(anyhow::Error::msg)
     }
 
-    fn next_frame(&mut self, avoid: &[&str]) -> Result<String> {
+    fn next_frame<'a>(&mut self, avoid: impl FnOnce() -> Vec<&'a str>) -> Result<String> {
         match self.running.effect.next_frame(&mut self.running.ctx) {
             Some(frame) => Ok(frame),
             None => {
                 self.running =
-                    build_effect(&self.input, &self.options, self.cols, self.rows, avoid)?;
+                    build_effect(&self.input, &self.options, self.cols, self.rows, &avoid())?;
                 self.running
                     .effect
                     .next_frame(&mut self.running.ctx)

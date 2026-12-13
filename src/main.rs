@@ -68,7 +68,7 @@ fn run_headless(options: Options, input: String) -> Result<i32> {
     let mut animation = Animation::new(input, options, cols, rows, &[])?;
     let mut frames = 0;
     while frames < frame_count {
-        animation.advance(&[])?;
+        animation.advance(Vec::new)?;
         frames += 1;
     }
     let mut non_space = 0usize;
